@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>두근 — 클라우드 동기화 로직 테스트 (가짜 Supabase)</title>
+<style>
+  body{font:14px/1.6 system-ui,sans-serif;margin:20px;background:#FAF5EA;color:#1B3A31}
+  h1{font-size:18px}
+  .p{padding:4px 8px;border-radius:8px;margin:3px 0;background:#E6F0E8}
+  .f{padding:4px 8px;border-radius:8px;margin:3px 0;background:#FBE2DD}
+  code{font-family:ui-monospace,monospace;font-size:12.5px}
+  #log{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;background:#FFFDF7;border:1px solid #E6D8C2;border-radius:10px;padding:10px}
+</style>
+</head>
+<body>
+<h1>두근 클라우드 동기화 로직 테스트</h1>
+<p>실제 Supabase가 아니라 <code>tests/mock-supabase.js</code>의 가짜 클라이언트로
+cloud.js 의 병합·마이그레이션·업로드/내려받기만 확인합니다. 배포본과 무관합니다.</p>
+<div id="out"></div>
+<div id="log"></div>
+
+<script src="../data.js"></script>
+<script src="../config.js"></script>
+<script src="mock-supabase.js"></script>
+<script src="../cloud.js"></script>
+<script>
+(function(){
+"use strict";
+var params = new URLSearchParams(location.search);
+var scenario = params.get("scenario") || "first";
+var results = [];
+function eq(name, got, want){
+  var ok = JSON.stringify(got) === JSON.stringify(want);
+  results.push({ name: name, ok: ok, got: got, want: want });
+}
+function store(k,v){ localStorage.setItem("dgn."+k, JSON.stringify(v)); }
+function read(k){ try{ return JSON.parse(localStorage.getItem("dgn."+k)); }catch(e){ return null; } }
+function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+async function settle(){
+  for(var i=0;i<60;i++){
+    var st = DGCloud.info().status;
+    if(st!=="syncing" && st!=="") return DGCloud.info();
+    await sleep(100);
+  }
+  return DGCloud.info();
+}
+function seedLocal(){
+  Object.keys(localStorage).filter(function(k){return k.indexOf("dgn.")===0 || k.indexOf("dgsync.")===0;}).forEach(function(k){localStorage.removeItem(k);});
+  store("pet",{name:"콩이",species:"dog",age:"15",weight:"9",hospital:"두근동물병원",phone:"010-0000-0000",skin:true});
+  store("lab.hct",{v:39,date:"2026-12-07"});
+  store("lab.bun",{v:64,date:"2026-12-07"});
+  store("lab.crea",{v:2.7,date:"2026-12-07"});
+  store("rng.hct",[35,57]);
+  store("records",[{id:"rc1",date:"2026-12-07",kind:"내원",memo:"BUN 64, 신장식 시작"},{id:"rc2",date:"2026-12-08",kind:"전화",memo:"물 잘 마심"}]);
+  store("sym.breath",1);
+  store("points",320);
+}
+function render(){
+  var pass = results.filter(function(r){return r.ok;}).length;
+  document.getElementById("out").innerHTML =
+    "<h3>"+scenario+" — "+pass+"/"+results.length+" 통과</h3>" +
+    results.map(function(r){
+      return '<div class="'+(r.ok?"p":"f")+'">'+(r.ok?"PASS":"FAIL")+" · "+r.name+
+        (r.ok?"":"<br>got: <code>"+JSON.stringify(r.got)+"</code><br>want: <code>"+JSON.stringify(r.want)+"</code>")+"</div>";
+    }).join("");
+  document.getElementById("log").textContent = JSON.stringify({summary:{scenario:scenario,pass:pass,total:results.length}, results:results, debug:{info:DGCloud.info(), calls:window.__mock.calls.map(function(c){return c.table+":"+c.op;})}}, null, 1);
+  window.__qa = {scenario:scenario, pass:pass, total:results.length, results:results, info:DGCloud.info(), calls:window.__mock.calls.map(function(c){return c.table+":"+c.op;})};
+}
+
+(async function(){
+  try{
+    if(scenario === "first"){
+      seedLocal();
+      window.__mock.reset();
+      await DGCloud.init();
+      eq("시작 상태 — 로그인 전", DGCloud.info().status, "anon");
+      await DGCloud.signIn("qa@doogoon.test", "doogoon1211");
+      var i = await settle();
+      eq("빈 서버 + 기기 기록 → 마이그레이션 질문", !!i.pending, true);
+      eq("질문에 담긴 검사 항목 수", i.pending && i.pending.labs, 3);
+      eq("질문에 담긴 기록 수", i.pending && i.pending.notes, 2);
+      eq("질문 전에는 서버로 올리지 않음", window.__mock.db.lab_results.length, 0);
+
+      await DGCloud.upload();
+      var db = window.__mock.db;
+      eq("pets 1행", db.pets.length, 1);
+      eq("pets 이름/종/나이/체중", [db.pets[0].name, db.pets[0].species, db.pets[0].age_years, db.pets[0].weight_kg], ["콩이","dog",15,9]);
+      eq("pets 병원·피부 알러지", [db.pets[0].hospital, db.pets[0].skin_allergy], ["두근동물병원", true]);
+      eq("pets 사용자 지정 참고범위 보존", db.pets[0].lab_ranges, {hct:[35,57]});
+      eq("병원 전화는 서버로 보내지 않음", db.pets[0].phone, undefined);
+      eq("lab_results 1행(검사일 단위)", db.lab_results.length, 1);
+      eq("lab_results 값", [db.lab_results[0].hct, db.lab_results[0].bun, db.lab_results[0].crea], [39,64,2.7]);
+      eq("lab_results 검사일", db.lab_results[0].tested_at, "2026-12-07");
+      eq("lab_results 빈 항목은 보내지 않음(서버 기본 null)", String(db.lab_results[0].alt), "undefined");
+      eq("notes 2행", db.notes.length, 2);
+      eq("notes 본문", db.notes.map(function(n){return n.client_ref+":"+n.body;}).sort(), ["rc1:BUN 64, 신장식 시작","rc2:물 잘 마심"]);
+      eq("symptom_logs 1행", db.symptom_logs.length, 1);
+      eq("symptom_logs 오늘 날짜", db.symptom_logs[0].logged_on, DGCloud.today());
+      eq("symptom_logs 체크 항목", db.symptom_logs[0].checked_items[0].g, "breath");
+      eq("symptom_logs 신호 단계(호박=1)", db.symptom_logs[0].triage_level, 1);
+      eq("포인트는 서버로 보내지 않음", Object.keys(db.pets[0]).indexOf("points"), -1);
+
+      localStorage.setItem("qa.dump", JSON.stringify({db:db, petId:db.pets[0].id}));
+      eq("상태 — 동기화됨", DGCloud.info().status, "synced");
+    }
+
+    if(scenario === "second"){
+      var dump = JSON.parse(localStorage.getItem("qa.dump") || "null");
+      if(!dump){ throw new Error("first 시나리오를 먼저 실행해야 합니다"); }
+      Object.keys(localStorage).filter(function(k){return k.indexOf("dgn.")===0 || k.indexOf("dgsync.")===0;}).forEach(function(k){localStorage.removeItem(k);});
+      window.__mock.reset();
+      window.__mock.seed(dump.db);
+      await DGCloud.init();
+      await DGCloud.signIn("qa@doogoon.test", "doogoon1211");
+      await settle();
+      eq("새 기기 — 검사 수치 내려옴", read("lab.hct"), {v:39,date:"2026-12-07"});
+      eq("새 기기 — BUN/CREA", [read("lab.bun").v, read("lab.crea").v], [64,2.7]);
+      eq("새 기기 — 프로필", [read("pet").name, read("pet").species, read("pet").skin], ["콩이","dog",true]);
+      eq("새 기기 — 참고범위", read("rng.hct"), [35,57]);
+      eq("새 기기 — 병원 전화는 비어 있음(서버 미전송)", read("pet").phone, "");
+      eq("새 기기 — 기록 2건", read("records").map(function(r){return r.id;}).sort(), ["rc1","rc2"]);
+
+      store("lab.hct",{v:45,date:DGCloud.today()});
+      store("records", read("records").concat([{id:"rc3",date:DGCloud.today(),kind:"검사",memo:"HCT 45"}]));
+      DGCloud.onLocalWrite("lab.hct");
+      await sleep(2200);
+      var today = DGCloud.today();
+      var row = window.__mock.db.lab_results.filter(function(r){return r.tested_at===today;}).pop();
+      eq("오늘 검사 행이 새로 생김", !!row, true);
+      eq("오늘 HCT 값", row && row.hct, 45);
+      eq("기존 검사일 행은 그대로", window.__mock.db.lab_results.filter(function(r){return r.tested_at==="2026-12-07";})[0].hct, 39);
+      eq("새 기록도 올라감", window.__mock.db.notes.filter(function(n){return n.client_ref==="rc3";}).length, 1);
+
+      /* 수치를 지우면 그 검사일의 그 항목만 서버에서 비고, 다른 날짜 기록은 남는다 */
+      localStorage.removeItem("dgn.lab.hct");
+      DGCloud.onLocalWrite("lab.hct");
+      await sleep(2300);
+      var rowsByDate = function(d){ return window.__mock.db.lab_results.filter(function(r){return r.tested_at===d;})[0]; };
+      eq("지운 수치는 서버에서도 비움", rowsByDate(DGCloud.today()).hct, null);
+      eq("다른 날짜의 같은 항목은 유지", rowsByDate("2026-12-07").hct, 39);
+
+      await DGCloud.removeNote("rc1");
+      eq("지운 기록은 서버에서도 삭제", window.__mock.db.notes.filter(function(n){return n.client_ref==="rc1";}).length, 0);
+
+      var before = Object.keys(localStorage).filter(function(k){return k.indexOf("dgn.")===0;}).length;
+      await DGCloud.signOut();
+      var after = Object.keys(localStorage).filter(function(k){return k.indexOf("dgn.")===0;}).length;
+      eq("로그아웃해도 기기 기록 유지", after, before);
+      eq("로그아웃 상태", DGCloud.info().status, "anon");
+    }
+  }catch(e){
+    results.push({name:"예외", ok:false, got:String(e && e.message || e), want:"예외 없음", stack:String(e && e.stack || "").split("\n").slice(0,4)});
+  }
+  render();
+})();
+})();
+</script>
+</body>
+</html>
