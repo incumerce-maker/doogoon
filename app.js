@@ -130,7 +130,7 @@ var TABS=[
  {id:"market",label:"마켓",   icon:'<path d="M4 8h16l-1.2 11.2A2 2 0 0 1 16.8 21H7.2a2 2 0 0 1-2-1.8L4 8Z"/><path d="M8.6 8V6.4a3.4 3.4 0 0 1 6.8 0V8"/>'},
  {id:"more",  label:"더보기", icon:'<circle cx="6" cy="6" r="1.6"/><circle cx="6" cy="12" r="1.6"/><circle cx="6" cy="18" r="1.6"/><circle cx="12" cy="6" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="18" r="1.6"/><circle cx="18" cy="12" r="1.6"/>'}
 ];
-var SCRS=["home","test","food","feed","market","more","pedia","care","settings"];
+var SCRS=["home","test","food","feed","market","more","pedia","care","settings","neighborhood"];
 var state = {
   tab: (function(){ try{ return sessionStorage.getItem("dgn.tab")||"home"; }catch(e){ return "home"; } })(),
   seg:{test:"labs", food:"guide", care:"hosts"},
@@ -149,7 +149,7 @@ function go(tab){
 function paintTabs(){
   var host=document.getElementById("tabs");
   host.innerHTML = TABS.map(function(t){
-    var on = state.tab===t.id || (t.id==="more" && ["pedia","care","settings"].indexOf(state.tab)>=0);
+    var on = state.tab===t.id || (t.id==="more" && ["pedia","care","settings","neighborhood"].indexOf(state.tab)>=0);
     return '<button class="tab'+(on?" on":"")+'" data-act="go" data-tab="'+t.id+'">'+
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">'+t.icon+'</svg>'+
       '<span>'+t.label+'</span></button>';
@@ -358,6 +358,7 @@ function render(tab){
   else if(tab==="pedia") renderPedia();
   else if(tab==="care") renderCare();
   else if(tab==="settings") renderSettings();
+  else if(tab==="neighborhood") DGNeighborhood.render(document.getElementById("scr-neighborhood"),toast);
   paintPoints(); paintPet(); paintAcct();
 }
 
@@ -463,6 +464,7 @@ function renderHome(){
 
   /* 바로가기 */
   html += '<div class="sec"><div class="sec-h"><h2>더 알아보기</h2></div><div class="tiles">'+
+    '<button class="tile" data-act="go" data-tab="neighborhood"><span class="em" aria-hidden="true">🐾</span><b>동네 동물 돌봄</b><span>길냥이·강아지 관찰 노트</span></button>'+
     '<button class="tile" data-act="go" data-tab="pedia"><span class="em">📖</span><b>Pet 백과사전</b><span>'+D.BREEDS.length+'종 견종·묘종</span></button>'+
     '<button class="tile" data-act="go" data-tab="care"><span class="em">🏠</span><b>이웃 돌봄·화식</b><span>3단계 인증 호스트</span></button>'+
     '<button class="tile" data-act="go" data-tab="care"><span class="em">✂️</span><b>투명 미용</b><span>추가금 사전 고지</span></button>'+
@@ -868,6 +870,7 @@ function renderMarket(){
 function renderMore(){
   var html='<div class="wrap">'+
   '<div class="sec"><div class="sec-h"><h2>더보기</h2></div><div class="tiles">'+
+    '<button class="tile" data-act="go" data-tab="neighborhood"><span class="em" aria-hidden="true">🐾</span><b>동네 동물 돌봄</b><span>길냥이·강아지 관찰 노트</span></button>'+
     '<button class="tile" data-act="go" data-tab="pedia"><span class="em">📖</span><b>Pet 백과사전</b><span>'+D.BREEDS.length+'종 · 검색·필터</span></button>'+
     '<button class="tile" data-act="go" data-tab="care"><span class="em">🏠</span><b>이웃 돌봄</b><span>3단계 인증 호스트</span></button>'+
     '<button class="tile" data-act="careSeg" data-v="chefs"><span class="em">🍲</span><b>맞춤 화식</b><span>동네 셰프 · 일거리</span></button>'+
